@@ -63,3 +63,20 @@ test("backup round-trips and bad files are refused", () => {
   for (const bad of [null, {}, { v: 1, cards: { "2:286": C.learned(1) } }, { v: 1, cards: { "<b>": {} } }, { v: 1, cards: { "1:1": { step: 99, due: 1 } } }])
     assert.throws(() => C.validate(bad, counts, ["dosary"]));
 });
+
+test("account copy: packs, unpacks, and a complete memorisation fits in one document", () => {
+  const st = C.freshState(); st.at = 1766000000000;
+  Q.surahs.forEach((s) => s.ayahs.forEach((_, i) => (st.cards[C.keyOf(s.n, i + 1)] = { step: 6, due: 20900, last: 20800, lapses: 12 })));
+  for (let d = 0; d < 1500; d++) st.log[20000 + d] = { n: 20, r: 30 };
+  const doc = JSON.stringify(C.pack(st)); assert.ok(doc.length < 200 * 1024, String(doc.length));
+  assert.deepEqual(C.validate(C.unpack(JSON.parse(doc)), counts, ["dosary"]), st);
+});
+test("reconcile: newer side wins, both changed merge, nothing is lost", () => {
+  const mk = (at, cards) => ({ ...C.freshState(), at, cards });
+  const a = { step: 1, due: 9, last: 5 }, b = { step: 2, due: 12, last: 8 };
+  const l = mk(10, { "1:1": a }), r = mk(20, { "1:1": b, "1:2": a });
+  assert.equal(C.reconcile(l, null, 0), l); assert.equal(C.reconcile(l, r, 10), r); assert.equal(C.reconcile(r, l, 10), r);
+  assert.equal(C.reconcile(mk(0, {}), r, 0), r);
+  const m = C.reconcile(mk(30, { "1:1": a, "1:3": a }), r, 5);
+  assert.deepEqual(m.cards, { "1:1": b, "1:2": a, "1:3": a }); assert.equal(m.at, 31);
+});

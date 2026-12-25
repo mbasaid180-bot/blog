@@ -5,6 +5,8 @@ const RECITERS = {
   yassin: { name: "ياسين الجزائري", dir: "warsh/warsh_yassin_al_jazaery_64kbps" },
 };
 const STORE = "irtaqi.v1";
+// "claude": the copy hosted as a claude.ai artifact (no remote audio, pop-ups, service worker or plain downloads)
+const HOSTED = document.documentElement.dataset.host === "claude";
 const $ = (s, r = document) => r.querySelector(s), app = $("#app");
 let Q, counts, total, st, session = null, selected = null;
 
@@ -16,29 +18,100 @@ const ayat = (n) => n === 1 ? "آية واحدة" : n === 2 ? "آيتان" : n %
 const days = (n) => n === 1 ? "يوم واحد" : n === 2 ? "يومان" : n % 100 >= 3 && n % 100 <= 10 ? `${n} أيام` : `${n} يومًا`;
 
 function toast(t) { const e = $("#toast"); e.textContent = t; e.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove("on"), 4000); }
-function save() {
+/** A yes/no question inside the page: confirm() is blocked in some frames. */
+function ask(text, yes) {
+  return new Promise((done) => {
+    const d = document.createElement("dialog"), p = document.createElement("p"), r = document.createElement("div"); p.textContent = text; r.className = "row";
+    for (const [t, v] of [[yes, "yes"], ["إلغاء", ""]]) { const b = document.createElement("button"); b.className = "btn"; b.textContent = t; b.onclick = () => d.close(v); r.append(b); }
+    d.append(p, r); d.onclose = () => { d.remove(); done(d.returnValue === "yes"); };
+    document.body.append(d); d.showModal();
+  });
+}
+function save() { st.at = Math.max(Date.now(), st.at + 1); keep(); push(); }
+
+/* ---------- account copy (hosted version only) ---------- */
+let remote = null, base = 0, busy = false, dirty = false, sync = "off"; // off | wait | ok | error
+try { base = +localStorage.getItem(STORE + ".base") || 0; } catch {}
+const setBase = (n) => { base = n; try { localStorage.setItem(STORE + ".base", n); } catch {} };
+const clean = (doc) => C.validate(C.unpack(doc), counts, Object.keys(RECITERS));
+async function push() {
+  dirty = true; if (!remote || sync === "wait" || busy) return;
+  busy = true;
+  while (dirty) {
+    dirty = false; const at = st.at, doc = C.pack(st);
+    try { await remote.set(doc); setBase(at); sync = "ok"; }
+    catch {
+      await new Promise((r) => setTimeout(r, 1500 + Math.random() * 1500));
+      try { await remote.set(C.pack(st)); setBase(st.at); sync = "ok"; }
+      catch { if (sync !== "error") toast("تعذّر حفظ تقدّمك في حسابك. هو محفوظ مؤقتًا في هذا المتصفح."); sync = "error"; break; }
+    }
+  }
+  busy = false;
+}
+/** Resolves once the account copy has been read, or after ten seconds. */
+async function connect() {
+  sync = "wait";
+  let open; const ready = new Promise((r) => (open = r)); setTimeout(() => { if (sync === "wait") toast("لم يصل تقدّمك المحفوظ في حسابك بعد. سيُدمج عند وصوله."); open(); }, 10000);
+  (async () => {
+    const [db, user] = await Promise.all([window.claude?.use("db"), window.claude?.use("user")]), id = await user?.id();
+    if (!db || !id) { sync = "off"; return open(); }
+    const ref = db.doc(`data/users/${id}/state`);
+    ref.onSnapshot((snap) => {
+      if (snap.metadata.fromCache || snap.metadata.hasPendingWrites || busy) return;
+      let r = null; try { if (snap.exists) r = clean(snap.data()); } catch { sync = "error"; toast("تعذّرت قراءة النسخة المحفوظة في حسابك، ولم نغيّرها."); return open(); }
+      remote = ref; const next = C.reconcile(st, r, base), changed = next !== st; sync = "ok"; st = next;
+      if (changed) { keep(); applySize(); if (!session && shown) route(); }
+      if (r && st.at === r.at) setBase(r.at); else if (st.at) push();
+      open();
+    }, () => { sync = "error"; open(); });
+  })().catch(() => { sync = "error"; open(); });
+  return ready;
+}
+function keep() {
   try { localStorage.setItem(STORE, JSON.stringify(st)); }
-  catch { toast("تعذّر حفظ تقدّمك على هذا الجهاز. تحقّق من أن المتصفح ليس في وضع التصفح الخفي."); }
+  catch { if (!HOSTED) toast("تعذّر حفظ تقدّمك على هذا الجهاز. تحقّق من أن المتصفح ليس في وضع التصفح الخفي."); }
 }
 function load() {
   let raw = null;
   try { raw = localStorage.getItem(STORE); if (raw) return C.validate(JSON.parse(raw), counts, Object.keys(RECITERS)); }
   catch { try { if (raw) localStorage.setItem(STORE + ".damaged", raw); } catch {} toast("تعذّرت قراءة التقدّم المحفوظ. إن كانت لديك نسخة احتياطية فاسترجعها من الإعدادات."); }
-  return C.freshState();
+  const f = C.freshState(); if (HOSTED) f.settings.reciter = "yassin"; return f;
 }
 
 /* ---------- audio ---------- */
+// The hosted copy ships some recitations: audio/067.mp3 holds the surah's files end to end, audio/index.json their byte offsets.
+let shipped = {}; const buffers = new Map();
+const local = (s) => HOSTED && st.settings.reciter === "yassin" && shipped[s];
+const pad = (n) => String(n).padStart(3, "0");
+const remoteUrl = (s, f) => `https://everyayah.com/data/${RECITERS[st.settings.reciter].dir}/${pad(s)}${pad(f)}.mp3`;
+function fetchSurah(s) {
+  if (!buffers.has(s)) buffers.set(s, fetch(`audio/${pad(s)}.mp3`).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).catch((e) => { buffers.delete(s); throw e; }));
+  return buffers.get(s);
+}
+const warm = (s) => { if (local(s)) fetchSurah(s).catch(() => {}); };
+/** A listen button, or links that open the recitation in a new page where the frame blocks remote audio. */
+function listenBtn(act, label, keys) {
+  const s = C.parseKey(keys[0])[0];
+  if (!HOSTED || local(s)) return `<button class="btn wide" data-do="${act}" data-play="${label}"></button>`;
+  return `<div class="row">${keys.map((k) => ayah(k).f.map((f) => `<a class="btn" target="_blank" rel="noopener" href="${remoteUrl(s, f)}">${keys.length > 1 ? `استمع إلى الآية ${C.parseKey(k)[1]}` : "استمع في صفحة جديدة"}</a>`).join("")).join("")}</div>`;
+}
 const audio = new Audio(); let playing = null;
 function stop() { playing = null; audio.pause(); paintPlay(); }
 function play(keys, times) {
   if (playing) return stop();
   // one file can hold parts of two neighbouring ayahs: play it once per round
-  const files = [...new Set(keys.flatMap((k) => ayah(k).f.map((f) => String(C.parseKey(k)[0]).padStart(3, "0") + String(f).padStart(3, "0"))))];
+  const files = [...new Set(keys.flatMap((k) => ayah(k).f.map((f) => `${C.parseKey(k)[0]}:${f}`)))];
   playing = { files, i: 0, left: times }; step();
 }
-function step() {
-  audio.src = `https://everyayah.com/data/${RECITERS[st.settings.reciter].dir}/${playing.files[playing.i]}.mp3`;
-  const p = playing;
+async function step() {
+  const p = playing, [s, f] = C.parseKey(p.files[p.i]); paintPlay();
+  let url = remoteUrl(s, f);
+  if (local(s)) {
+    try { const b = await fetchSurah(s); if (playing !== p) return; url = URL.createObjectURL(new Blob([b.slice(shipped[s][f - 1], shipped[s][f])], { type: "audio/mpeg" })); }
+    catch { if (playing === p) fail(); return; }
+  }
+  if (audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src);
+  audio.src = url;
   audio.play().catch((e) => { if (playing === p && e.name !== "AbortError") fail(); });
   paintPlay();
 }
@@ -80,16 +153,16 @@ function home() {
   const { rev, fresh, surahLeft, d } = plan(), n = Object.keys(st.cards).length, s = C.streak(st.log, today());
   const work = rev.keys.length + fresh.length;
   let body;
-  if (!n && !st.current) body = `<div class="panel"><h2>ابدأ من حيث تريد</h2><p>اختر أي سورة وأي آية. لا يلزمك ترتيب معيّن، ويمكنك تغيير اختيارك متى شئت.</p><a href="#/surahs" class="btn main wide" style="text-align:center;text-decoration:none">اختر سورة</a></div>`;
+  if (!n && !st.current) body = `<div class="panel"><h2>ابدأ من حيث تريد</h2><p>اختر أي سورة وأي آية. لا يلزمك ترتيب معيّن، ويمكنك تغيير اختيارك متى شئت.</p><a href="#surahs" class="btn main wide" style="text-align:center;text-decoration:none">اختر سورة</a></div>`;
   else {
     const newLine = !st.current ? "اختر سورة" : fresh.length ? ayat(fresh.length) : surahLeft ? "تمّ" : "اكتملت السورة";
-    body = `<div class="panel"><h2>وِرد اليوم</h2>${st.settings.time ? `<p class="dim">موعدك اليوم ${st.settings.time}، لمدة ${mins(st.settings.minutes)}.</p>` : `<p><a href="#/settings">حدّد ساعة الحفظ والتذكير اليومي</a></p>`}<ul class="plan">
+    body = `<div class="panel"><h2>وِرد اليوم</h2>${st.settings.time ? `<p class="dim">موعدك اليوم ${st.settings.time}، لمدة ${mins(st.settings.minutes)}.</p>` : `<p><a href="#options">حدّد ساعة الحفظ والتذكير اليومي</a></p>`}<ul class="plan">
       <li><span>مراجعة</span><span>${rev.keys.length ? ayat(rev.keys.length) : d.r ? "تمّت" : "لا شيء اليوم"}</span></li>
       <li><span>حفظ جديد${st.current ? `، سورة ${surah(st.current.s).name}` : ""}</span><span>${newLine}</span></li></ul>
       ${rev.waiting ? `<p class="dim small">بقيت ${ayat(rev.waiting)} للمراجعة، ستوزَّع على الأيام القادمة.</p>` : ""}
       ${work ? `<button class="btn main wide" data-do="start">ابدأ الوِرد</button>` : `<p>${d.n + d.r ? "أتممت وِرد اليوم، بارك الله فيك." : "لا يوجد وِرد الآن."}</p>`}
       ${!work && surahLeft ? `<button class="btn wide" data-do="more">احفظ آية إضافية</button>` : ""}
-      ${!surahLeft ? `<a href="#/surahs">اختر السورة التالية</a>` : ""}</div>`;
+      ${!surahLeft ? `<a href="#surahs">اختر السورة التالية</a>` : ""}</div>`;
   }
   app.innerHTML = `<h1>ارتقي</h1><p class="dim">برواية ورش عن نافع</p>${stairs()}
     <div class="facts"><div><strong>${n}</strong><span class="dim small">آية محفوظة من ${total}</span></div><div><strong>${s}</strong><span class="dim small">أيام متواصلة</span></div></div>${body}`;
@@ -109,18 +182,18 @@ function start(extra = 0) {
   const p = plan(), fresh = extra ? C.nextNew(st, extra, counts[st.current.s - 1]) : p.fresh;
   const q = [...p.rev.keys.map((k) => ({ t: "review", k })), ...fresh.map((k) => ({ t: "learn", k, stage: 0 }))];
   if (fresh.length > 1) q.push({ t: "link", keys: fresh });
-  if (q.length) { session = { q, i: 0, r: 0, n: 0, sec: 0 }; location.hash = "#/session"; }
+  if (q.length) { session = { q, i: 0, r: 0, n: 0, sec: 0 }; location.hash = "#session"; }
 }
 function advance() { stop(); session.i++; sessionView(); scrollTo(0, 0); }
 const STAGES = ["استمع واقرأ من المصحف", "اقرأ وأكمل الكلمات المخفية", "اقرأ من حفظك"];
 function sessionView() {
-  if (!session) return void (location.hash = "#/");
+  if (!session) return void (location.hash = "#today");
   const it = session.q[session.i];
   if (!it) {
     const { r, n, sec } = session; session = null;
     app.innerHTML = `<h1>أتممت وِردك</h1><p>${[r && `راجعت ${ayat(r)}`, n && `حفظت ${ayat(n)}`].filter(Boolean).join("، و") || "بارك الله فيك"}${sec >= 60 ? ` في ${mins(Math.floor(sec / 60)).replace("دقيقتان", "دقيقتين")}` : ""}.</p>
       <p class="dim">«اقْرَأْ وَارْتَقِ وَرَتِّلْ كَمَا كُنْتَ تُرَتِّلُ فِي الدُّنْيَا»<br><span class="small">رواه أبو داود والترمذي</span></p>
-      <a href="#/" class="btn main wide" style="text-align:center;text-decoration:none">العودة إلى البداية</a>`;
+      <a href="#today" class="btn main wide" style="text-align:center;text-decoration:none">العودة إلى البداية</a>`;
     return;
   }
   const keys = it.keys ?? [it.k], [s, a] = C.parseKey(keys[0]);
@@ -135,11 +208,11 @@ function sessionView() {
     <p>${hint}</p>
     <div class="panel">${cue}<p class="quran" id="text">${masked(keys, hide)}</p></div>
     <div class="stack" id="acts"></div>`;
-  paintActs(); paintTime();
+  paintActs(); paintTime(); warm(s);
 }
 function paintActs() {
   const it = session.q[session.i], keys = it.keys ?? [it.k], hidden = document.querySelectorAll(".w.hid").length;
-  const listen = `<button class="btn wide" data-do="listen" data-play="استمع ${keys.length > 1 || it.t === "review" ? "" : `(${st.settings.repeat} ${st.settings.repeat > 2 ? "مرات" : "مرة"})`}"></button>`
+  const listen = listenBtn("listen", keys.length > 1 || it.t === "review" || st.settings.repeat < 3 ? "استمع" : `استمع (${st.settings.repeat} مرات)`, keys)
     + (keys.some((k) => ayah(k).x) ? `<p class="dim small">يتضمن التسجيل هنا جزءًا من آية مجاورة.</p>` : "");
   const show = `<div class="row"><button class="btn" data-do="word">اكشف كلمة</button><button class="btn main" data-do="all">اكشف الكل</button></div>`;
   let h;
@@ -163,14 +236,14 @@ function surahs() {
     const l = Q.surahs.filter((s) => !t || bare(s.name).includes(t) || String(s.n) === t);
     $(".list").innerHTML = l.map((s) => {
       const k = s.ayahs.filter((_, i) => st.cards[C.keyOf(s.n, i + 1)]).length;
-      return `<li><a href="#/surah/${s.n}"><span class="num">${s.n}</span><span>${s.name}${st.current?.s === s.n ? ` <span class="small" style="color:var(--main)">تحفظها الآن</span>` : ""}${k ? `<div class="bar"><b style="width:${(k / s.ayahs.length) * 100}%"></b></div>` : ""}</span><span class="dim small">${k ? `${k} من ${s.ayahs.length}` : ayat(s.ayahs.length)}</span></a></li>`;
+      return `<li><a href="#surah-${s.n}"><span class="num">${s.n}</span><span>${s.name}${st.current?.s === s.n ? ` <span class="small" style="color:var(--main)">تحفظها الآن</span>` : ""}${k ? `<div class="bar"><b style="width:${(k / s.ayahs.length) * 100}%"></b></div>` : ""}</span><span class="dim small">${k ? `${k} من ${s.ayahs.length}` : ayat(s.ayahs.length)}</span></a></li>`;
     }).join("") || `<li class="dim">لا توجد سورة بهذا الاسم.</li>`;
   };
   draw(""); $(".search").oninput = (e) => draw(e.target.value);
 }
 function reader(n) {
-  const s = surah(n), known = s.ayahs.filter((_, i) => st.cards[C.keyOf(n, i + 1)]).length; selected = null;
-  app.innerHTML = `<a class="back" href="#/surahs">كل السور</a><h1>سورة ${s.name}</h1><p class="dim">${known} من ${ayat(s.ayahs.length)} محفوظة. اضغط على أي آية لتستمع إليها أو لتبدأ الحفظ منها.</p>
+  warm(n); const s = surah(n), known = s.ayahs.filter((_, i) => st.cards[C.keyOf(n, i + 1)]).length; selected = null;
+  app.innerHTML = `<a class="back" href="#surahs">كل السور</a><h1>سورة ${s.name}</h1><p class="dim">${known} من ${ayat(s.ayahs.length)} محفوظة. اضغط على أي آية لتستمع إليها أو لتبدأ الحفظ منها.</p>
     <div class="row"><button class="btn main" data-do="pick" data-s="${n}" data-a="1">احفظ هذه السورة</button><button class="btn" data-do="known" data-s="${n}">أحفظها من قبل</button></div>
     <div class="panel" style="margin-top:16px">${s.bsm ? `<p class="bsm">${basmala()}</p>` : ""}<div class="quran reader">${s.ayahs.map((_, i) => `<span class="ay ${st.cards[C.keyOf(n, i + 1)] ? "known" : ""}" tabindex="0" role="button" data-k="${n}:${i + 1}">${plain(C.keyOf(n, i + 1))}</span>`).join(" ")}</div></div>
     ${known ? `<button class="btn danger wide" data-do="forget" data-s="${n}">احذف تقدّمي في هذه السورة</button>` : ""}`;
@@ -181,7 +254,7 @@ function sheet(k) {
   const due = c && c.due - today();
   const e = document.createElement("div"); e.className = "sheet"; e.innerHTML = `<div class="stack"><div class="top"><strong>${place(k)}</strong><button class="btn" data-do="close">إغلاق</button></div>
     <p class="dim small">${c ? `محفوظة. المراجعة القادمة ${due <= 0 ? "اليوم" : due === 1 ? "غدًا" : due === 2 ? "بعد يومين" : `بعد ${days(due)}`}.` : "لم تُحفظ بعد."}${ayah(k).x ? " يتضمن تسجيلها جزءًا من آية مجاورة." : ""}</p>
-    <div class="row"><button class="btn" data-do="hear" data-play="استمع"></button><button class="btn main" data-do="pick" data-s="${s}" data-a="${a}">احفظ من هنا</button></div>
+    <div class="row"><button class="btn main" data-do="pick" data-s="${s}" data-a="${a}">احفظ من هنا</button></div>${listenBtn("hear", "استمع", [k])}
     <button class="btn wide" data-do="toggle">${c ? "أزِلها من محفوظاتي" : "أحفظها من قبل"}</button></div>`;
   document.body.append(e); paintPlay();
 }
@@ -195,28 +268,41 @@ function settings() {
     <label class="field"><span>مدة الوِرد</span><select data-set="minutes">${opt([10, 15, 20, 25, 30].map((n) => [n, mins(n)]), o.minutes)}</select></label>
     <h2>التذكير اليومي</h2><p class="dim">اختر ساعة ثابتة، ثم أضفها إلى تقويم هاتفك لينبّهك كل يوم حتى والتطبيق مغلق.</p>
     <label class="field"><span>ساعة الحفظ</span><input type="time" data-set="time" value="${o.time ?? ""}"></label>
-    <div class="row" style="margin-top:12px"><button class="btn" data-do="gcal">تقويم Google</button><button class="btn" data-do="ics">تقويم iPhone أو غيره</button></div>
+    <div class="row" style="margin-top:12px"><a class="btn" id="gcal" target="_blank" rel="noopener">أضف إلى تقويم Google</a>${HOSTED ? "" : `<button class="btn" data-do="ics">تقويم iPhone أو غيره</button>`}</div>
     <p class="dim small" style="margin-top:8px">إذا غيّرت الساعة لاحقًا فأضف التذكير من جديد واحذف القديم من التقويم.</p>
     <h2>التلاوة والمصحف</h2>
     <label class="field"><span>القارئ</span><select data-set="reciter">${opt(Object.entries(RECITERS).map(([k, r]) => [k, r.name]), o.reciter)}</select></label>
     <label class="field"><span>تكرار الآية عند الحفظ</span><select data-set="repeat">${opt([1, 2, 3, 5, 7, 10].map((n) => [n, n === 1 ? "مرة واحدة" : n === 2 ? "مرتان" : `${n} مرات`]), o.repeat)}</select></label>
     <label class="field"><span>حجم خط المصحف</span><select data-set="size">${opt([[24, "صغير"], [30, "متوسط"], [36, "كبير"], [42, "كبير جدًا"]], o.size)}</select></label>
-    <h2>النسخة الاحتياطية</h2><p class="dim">تقدّمك محفوظ في هذا المتصفح فقط. إذا مسحت بياناته أو غيّرت الهاتف فستحتاج إلى هذه النسخة.</p>
+    ${HOSTED ? `<p class="dim small" style="margin-top:8px">بصوت ياسين الجزائري تعمل التلاوة داخل التطبيق للفاتحة ومن الملك إلى الناس. بقية السور، وكل سور القارئ الآخر، تُفتح في صفحة جديدة.</p>` : ""}
+    <h2>النسخة الاحتياطية</h2><p class="dim">${sync === "ok" ? "تقدّمك محفوظ في حسابك على Claude، وتجده على أي جهاز تدخل منه." : "تقدّمك محفوظ في هذا المتصفح فقط. إذا مسحت بياناته أو غيّرت الهاتف فستحتاج إلى هذه النسخة."}</p>
     <div class="row"><button class="btn" data-do="export">احفظ نسخة</button><button class="btn" data-do="import">استرجع نسخة</button></div><input type="file" accept=".json,application/json" hidden id="file">
     <h2>المصادر</h2><p class="dim small">نص القرآن الكريم وخطه: مجمع الملك فهد لطباعة المصحف الشريف، برواية ورش عن نافع، من بيانات <a href="https://github.com/quran-ws/quran-text">Quran.ws</a>. التلاوات: <a href="https://everyayah.com">EveryAyah</a>.</p>
     <p class="dim small">هذا التطبيق يعينك على الحفظ والمراجعة، ولا يغني عن عرض حفظك على شيخ متقن.</p>`;
+  paintCal();
 }
 
 /* ---------- actions ---------- */
 const REMIND = "ساعة الحفظ، ارتقي";
 const needTime = () => st.settings.time || (toast("اختر ساعة الحفظ أولًا."), $('[data-set="time"]').focus(), false);
-function download(name, text, type) {
+function paintCal() {
+  const a = $("#gcal"); if (!a) return;
+  if (!st.settings.time) { a.removeAttribute("href"); a.setAttribute("role", "button"); a.tabIndex = 0; a.onclick = needTime; return; }
+  a.onclick = null; a.removeAttribute("role");
+  a.href = "https://calendar.google.com/calendar/render?" + new URLSearchParams({ action: "TEMPLATE", text: REMIND, dates: C.slot(st.settings.time, st.settings.minutes).join("/"), recur: "RRULE:FREQ=DAILY" });
+}
+async function download(name, text, type) {
+  if (HOSTED) {
+    try { const d = await window.claude?.use("downloads"); if (!d) throw 0; await d.save({ filename: name, data: text }); }
+    catch { toast("لم تُحفظ النسخة على جهازك."); }
+    return;
+  }
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1e4);
 }
 const acts = {
   start: () => start(), more: () => start(1),
-  quit() { stop(); session = null; location.hash = "#/"; },
+  quit() { stop(); session = null; location.hash = "#today"; },
   listen() { const it = session.q[session.i]; play(it.keys ?? [it.k], it.t === "learn" ? st.settings.repeat : 1); },
   word() { const e = $(".w.hid"); if (e) reveal(e); if (!$(".w.hid")) paintActs(); },
   all() { document.querySelectorAll(".w.hid").forEach(reveal); paintActs(); },
@@ -231,24 +317,19 @@ const acts = {
     if (g === 0) session.q.splice(Math.min(session.i + 4, session.q.length), 0, { t: "review", k: it.k, again: true });
     advance();
   },
-  pick(b) { st.current = { s: +b.dataset.s, a: +b.dataset.a }; save(); closeSheet(); location.hash = "#/"; toast(C.nextNew(st, 1, counts[st.current.s - 1]).length ? `ستبدأ من ${place(C.keyOf(st.current.s, st.current.a))}` : "كل الآيات من هذا الموضع محفوظة عندك."); },
-  known(b) {
+  pick(b) { st.current = { s: +b.dataset.s, a: +b.dataset.a }; save(); closeSheet(); location.hash = "#today"; toast(C.nextNew(st, 1, counts[st.current.s - 1]).length ? `ستبدأ من ${place(C.keyOf(st.current.s, st.current.a))}` : "كل الآيات من هذا الموضع محفوظة عندك."); },
+  async known(b) {
     const n = +b.dataset.s;
-    if (!confirm(`هل تحفظ سورة ${surah(n).name} كاملة؟ ستدخل آياتها في المراجعة على مدى الأيام القادمة.`)) return;
+    if (!(await ask(`هل تحفظ سورة ${surah(n).name} كاملة؟ ستدخل آياتها في المراجعة على مدى الأيام القادمة.`, "نعم، أحفظها"))) return;
     C.markKnown(st, surah(n).ayahs.map((_, i) => C.keyOf(n, i + 1)), today()); save(); reader(n);
   },
-  forget(b) {
-    const n = +b.dataset.s; if (!confirm(`هل تحذف تقدّمك في سورة ${surah(n).name}؟ لا يمكن التراجع.`)) return;
+  async forget(b) {
+    const n = +b.dataset.s; if (!(await ask(`هل تحذف تقدّمك في سورة ${surah(n).name}؟ لا يمكن التراجع.`, "احذف"))) return;
     surah(n).ayahs.forEach((_, i) => delete st.cards[C.keyOf(n, i + 1)]); save(); reader(n);
   },
   toggle() { const k = selected, y = scrollY; if (st.cards[k]) delete st.cards[k]; else C.markKnown(st, [k], today()); save(); reader(C.parseKey(k)[0]); scrollTo(0, y); sheet(k); },
   hear() { play([selected], 1); },
   close() { stop(); closeSheet(); },
-  gcal() {
-    if (!needTime()) return;
-    const q = new URLSearchParams({ action: "TEMPLATE", text: REMIND, dates: C.slot(st.settings.time, st.settings.minutes).join("/"), recur: "RRULE:FREQ=DAILY" });
-    open("https://calendar.google.com/calendar/render?" + q, "_blank", "noopener");
-  },
   ics() { if (needTime()) download("irtaqi.ics", C.reminderIcs(st.settings.time, st.settings.minutes, REMIND), "text/calendar"); },
   export() {
     const d = new Date();
@@ -264,11 +345,11 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { stop(); closeSheet(); } if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".ay")) { e.preventDefault(); e.target.click(); } });
 document.addEventListener("change", async (e) => {
   const k = e.target.dataset?.set;
-  if (k) { st.settings[k] = k === "reciter" ? e.target.value : k === "time" ? (C.isTime(e.target.value) ? e.target.value : null) : +e.target.value; save(); applySize(); return; }
+  if (k) { st.settings[k] = k === "reciter" ? e.target.value : k === "time" ? (C.isTime(e.target.value) ? e.target.value : null) : +e.target.value; save(); applySize(); paintCal(); return; }
   if (e.target.id === "file" && e.target.files[0]) {
     try {
       const n = C.validate(JSON.parse(await e.target.files[0].text()), counts, Object.keys(RECITERS));
-      if (confirm(`في النسخة ${ayat(Object.keys(n.cards).length)} محفوظة. هل تستبدل بها تقدّمك الحالي؟`)) { st = n; save(); applySize(); settings(); toast("تم استرجاع النسخة."); }
+      if (await ask(`في النسخة ${ayat(Object.keys(n.cards).length)} محفوظة. هل تستبدل بها تقدّمك الحالي؟`, "استبدل")) { n.at = st.at; st = n; save(); applySize(); settings(); toast("تم استرجاع النسخة."); }
     } catch { toast("هذا الملف ليس نسخة صالحة من تطبيق ارتقي. لم يتغيّر شيء."); }
     e.target.value = "";
   }
@@ -276,11 +357,11 @@ document.addEventListener("change", async (e) => {
 const applySize = () => document.documentElement.style.setProperty("--size", st.settings.size + "px");
 
 function route() {
-  stop(); closeSheet(); const h = location.hash.slice(2), m = h.match(/^surah\/(\d+)$/);
+  stop(); closeSheet(); const h = location.hash.slice(1) || "today", m = h.match(/^surah-(\d+)$/);
   if (h !== "session") session = null;
-  if (m && surah(+m[1])) reader(+m[1]); else if (h === "surahs") surahs(); else if (h === "settings") settings(); else if (h === "session") sessionView(); else home();
+  if (m && surah(+m[1])) reader(+m[1]); else if (h === "surahs") surahs(); else if (h === "options") settings(); else if (h === "session") sessionView(); else home();
   $("#tabs").hidden = h === "session";
-  const tab = m ? "surahs" : h; document.querySelectorAll("nav a").forEach((a) => a.getAttribute("href") === "#/" + tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  const tab = m ? "surahs" : h; document.querySelectorAll("nav a").forEach((a) => a.getAttribute("href") === "#" + tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   scrollTo(0, 0);
 }
 let shown = 0;
@@ -289,7 +370,9 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && !s
 try {
   const r = await fetch("data/warsh.json"); if (!r.ok) throw new Error(r.status);
   Q = await r.json(); counts = Q.surahs.map((s) => s.ayahs.length); total = counts.reduce((a, b) => a + b);
-  st = load(); shown = today(); applySize(); addEventListener("hashchange", route); route();
+  st = load();
+  if (HOSTED) { await Promise.all([connect(), fetch("audio/index.json").then((r) => r.json()).then((j) => (shipped = j)).catch(() => {})]); }
+  shown = today(); applySize(); addEventListener("hashchange", route); route();
   navigator.storage?.persist?.();
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  if (!HOSTED && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 } catch (e) { console.error(e); app.innerHTML = `<h1>تعذّر تحميل المصحف</h1><p>تحقّق من اتصالك بالإنترنت ثم أعد فتح التطبيق.</p><button class="btn main" onclick="location.reload()">أعد المحاولة</button>`; }

@@ -8,7 +8,7 @@ export const parseKey = (k) => k.split(":").map(Number);
 export const mushafOrder = (x, y) => { const [a, b] = parseKey(x), [c, d] = parseKey(y); return a - c || b - d; };
 
 export const freshState = () => ({
-  v: 1, cards: {}, log: {}, current: null,
+  v: 1, at: 0, cards: {}, log: {}, current: null,
   settings: { daily: 3, reciter: "dosary", repeat: 3, size: 30, minutes: 20, time: null },
 });
 
@@ -92,6 +92,7 @@ export function validate(raw, counts, reciters) {
   }
   for (const [d, l] of Object.entries(raw.log ?? {}))
     if (/^\d+$/.test(d) && l && int(l.n, 0, 1e5) && int(l.r, 0, 1e5)) st.log[d] = { n: l.n, r: l.r };
+  if (int(raw.at, 0, 1e15)) st.at = raw.at;
   const c = raw.current, o = raw.settings ?? {}, t = st.settings;
   if (c && int(c.s, 1, 114) && int(c.a, 1, counts[c.s - 1])) st.current = { s: c.s, a: c.a };
   if (int(o.daily, 1, 20)) t.daily = o.daily;
@@ -101,4 +102,31 @@ export function validate(raw, counts, reciters) {
   if (isTime(o.time)) t.time = o.time;
   if (reciters.includes(o.reciter)) t.reciter = o.reciter;
   return st;
+}
+
+/* ---------- account copy: one document, at most 256 KiB, so cards are packed per surah ---------- */
+export function pack(st) {
+  const cards = {};
+  for (const k of Object.keys(st.cards).sort(mushafOrder)) {
+    const [s, a] = parseKey(k), c = st.cards[k];
+    (cards[s] ??= []).push([a, c.step, c.due, c.last ?? 0, c.lapses ?? 0].join());
+  }
+  for (const s in cards) cards[s] = cards[s].join(";");
+  return { v: st.v, at: st.at, current: st.current, settings: st.settings, log: st.log, cards };
+}
+export function unpack(doc) {
+  const cards = {};
+  for (const [s, t] of Object.entries(doc.cards ?? {}))
+    for (const x of String(t).split(";")) { const [a, step, due, last, lapses] = x.split(",").map(Number); cards[keyOf(+s, a)] = { step, due, last, lapses }; }
+  return { ...doc, cards };
+}
+/** base: the stamp both copies last agreed on. Only when both changed since are they merged. */
+export function reconcile(local, remote, base) {
+  if (!remote || remote.at === base || remote.at === local.at) return local;
+  if (local.at === base || !local.at) return remote;
+  const [newer, older] = local.at > remote.at ? [local, remote] : [remote, local];
+  const out = { ...newer, at: Math.max(local.at, remote.at) + 1, cards: { ...older.cards }, log: { ...older.log }, current: newer.current ?? older.current };
+  for (const [k, c] of Object.entries(newer.cards)) if (!out.cards[k] || (c.last ?? 0) >= (out.cards[k].last ?? 0)) out.cards[k] = c;
+  for (const [d, l] of Object.entries(newer.log)) { const o = out.log[d]; out.log[d] = o ? { n: Math.max(o.n, l.n), r: Math.max(o.r, l.r) } : l; }
+  return out;
 }

@@ -1,8 +1,8 @@
 @font-face{font-family:Warsh;src:url(fonts/UthmanicWarsh-v-3.0.ttf);font-display:block}
 @font-face{font-family:Readex;src:url(fonts/readex-pro-arabic-wght-normal.woff2);font-weight:160 700;unicode-range:U+0600-06FF,U+0750-077F,U+200C-200E,U+FB50-FDFF,U+FE70-FEFC}
 @font-face{font-family:Readex;src:url(fonts/readex-pro-latin-wght-normal.woff2);font-weight:160 700;unicode-range:U+0000-00FF,U+2000-206F}
-:root{--bg:#f3f6f7;--card:#fff;--ink:#12303d;--dim:#566d78;--line:#d3dde1;--main:#0b5c7a;--on:#fff;--soft:#dcebf0;--gold:#d08a1d;--bad:#a83a2b;--size:30px;color-scheme:light dark}
-@media(prefers-color-scheme:dark){:root{--bg:#0e1d26;--card:#152a35;--ink:#e6eff2;--dim:#9db2bb;--line:#294451;--main:#74c3de;--on:#0b222c;--soft:#1d3b49;--gold:#e9ad4c;--bad:#f0998b}}
+:root{--bg:light-dark(#f3f6f7,#0e1d26);--card:light-dark(#fff,#152a35);--ink:light-dark(#12303d,#e6eff2);--dim:light-dark(#566d78,#9db2bb);--line:light-dark(#d3dde1,#294451);--main:light-dark(#0b5c7a,#74c3de);--on:light-dark(#fff,#0b222c);--soft:light-dark(#dcebf0,#1d3b49);--gold:light-dark(#d08a1d,#e9ad4c);--bad:light-dark(#a83a2b,#f0998b);--size:30px;color-scheme:light dark}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.7 Readex,system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
@@ -16,6 +16,8 @@ button{cursor:pointer}
 :focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 .btn{min-height:50px;padding:10px 20px;border:1.5px solid var(--line);border-radius:12px;background:var(--card);font-weight:500}
 .btn.main{background:var(--main);border-color:var(--main);color:var(--on);font-weight:600}
+a.btn{text-decoration:none;color:inherit;text-align:center}a.btn.main{color:var(--on)}
+dialog{max-width:min(420px,calc(100vw - 36px));border:0;border-radius:16px;padding:20px;background:var(--card);color:var(--ink)}dialog::backdrop{background:#0008}
 .btn.wide{display:block;width:100%}.btn:disabled{opacity:.5}
 .btn.danger{color:var(--bad)}
 .row{display:flex;gap:10px;flex-wrap:wrap}.row>.btn{flex:1}
