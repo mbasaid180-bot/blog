@@ -2,7 +2,7 @@
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 const [src, out] = process.argv.slice(2), app = new URL("../", import.meta.url).pathname;
 mkdirSync(`${out}/audio`, { recursive: true });
-for (const f of ["app.js", "core.js", "style.css", "data/warsh.json", "fonts/UthmanicWarsh-v-3.0.ttf", "fonts/readex-pro-arabic-wght-normal.woff2", "fonts/readex-pro-latin-wght-normal.woff2"]) cpSync(app + f, `${out}/${f}`);
+for (const f of ["app.js", "core.js", "mic.js", "recite.js", "data/plain.json", "style.css", "data/warsh.json", "fonts/UthmanicWarsh-v-3.0.ttf", "fonts/readex-pro-arabic-wght-normal.woff2", "fonts/readex-pro-latin-wght-normal.woff2"]) cpSync(app + f, `${out}/${f}`);
 const search = "تطبيق لحفظ القرآن الكريم ومراجعته برواية ورش عن نافع. يختار المستخدم أي سورة وآية، فيحفظ بإخفاء الكلمات تدريجيًا، ثم يراجع على فترات متباعدة، مع مؤقّت للوِرد اليومي وتذكير وتلاوة. Quran memorization (hifz) app with spaced repetition, Warsh.";
 writeFileSync(`${out}/index.html`, readFileSync(app + "index.html", "utf8")
   .replace('<html lang="ar" dir="rtl">', '<html lang="ar" dir="rtl" data-host="claude">')

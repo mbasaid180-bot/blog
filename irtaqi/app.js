@@ -1,4 +1,6 @@
 import * as C from "./core.js";
+import * as mic from "./mic.js";
+import { expect, follow } from "./recite.js";
 
 const RECITERS = {
   dosary: { name: "إبراهيم الدوسري", dir: "warsh/warsh_ibrahim_aldosary_128kbps" },
@@ -95,7 +97,7 @@ function listenBtn(act, label, keys) {
   return `<div class="row">${keys.map((k) => ayah(k).f.map((f) => `<a class="btn" target="_blank" rel="noopener" href="${remoteUrl(C.parseKey(k)[0], f)}">${keys.length > 1 ? `استمع إلى الآية ${C.parseKey(k)[1]}` : "استمع في صفحة جديدة"}</a>`).join("")).join("")}</div>`;
 }
 const audio = new Audio(); let playing = null;
-function stop() { playing = null; audio.pause(); paintPlay(); }
+function stop() { playing = null; audio.pause(); paintPlay(); if (hearing) { hearing = null; clearTimeout(quietT); mic.stop(); } }
 function play(keys, times) {
   if (playing) return stop();
   // one file can hold parts of two neighbouring ayahs: play it once per round
@@ -219,14 +221,49 @@ function sessionView() {
     ${it.t === "learn" ? `<div class="steps" aria-hidden="true">${STAGES.map((_, i) => `<i class="${i <= it.stage ? "on" : ""}"></i>`).join("")}</div>` : ""}
     <p>${hint}</p>
     <div class="panel">${cue}<p class="quran" id="text">${masked(keys, hide)}</p></div>
+    <p id="said" class="said" role="status" hidden></p>
     <div class="stack" id="acts"></div>`;
   paintActs(); paintTime(); keys.forEach((k) => warm(C.parseKey(k)[0]));
+}
+/* ---------- reciting aloud: words appear as they are said ---------- */
+let spoken = null, hearing = null, quietT = 0; // spoken: everyday spelling of each ayah, only for comparing
+const WHY = {
+  not_granted: "الميكروفون غير مسموح به هنا. اسمح به من إعدادات المتصفح أو من أذونات الصفحة، ثم أعد المحاولة.",
+  unavailable: "المتابعة بالصوت لا تعمل هنا. إن كنت داخل تطبيق Claude فافتح رابط ارتقي في متصفح Chrome.",
+  no_mic: "لم أجد ميكروفونًا في هذا الجهاز.", dismissed: "يلزم السماح بالميكروفون لأتابع قراءتك.", retry: "اضغط مرة أخرى لأبدأ الاستماع.",
+  silence: "لم أسمع شيئًا. اقترب من الميكروفون ثم أعد المحاولة.", rate_limited: "خدمة الاستماع مشغولة. أعد المحاولة بعد قليل.",
+};
+const wordsOf = (keys) => keys.flatMap((k) => { const [s, a] = C.parseKey(k), p = spoken?.[s - 1][a - 1].split(" ") ?? []; return ayah(k).w.map((w, i) => expect([w, p[i] ?? ""], a <= 2 && i < 2)); });
+const say = (t) => { const e = $("#said"); if (e) { e.textContent = t; e.hidden = !t; } };
+function recite() {
+  stop(); const it = session.q[session.i], els = [...document.querySelectorAll("#text .w")], words = wordsOf(it.keys ?? [it.k]);
+  els.forEach((e) => e.classList.remove("bad", "near", "ok"));
+  const h = hearing = { text: "" }, got = new Set();
+  const paint = (done) => {
+    const res = follow(words, h.text, done);
+    res.forEach((x, i) => { const e = els[i]; if (got.has(i)) return;
+      e.classList.remove("bad", "near"); if (!x) return; e.classList.add(x);
+      if (x !== "bad") reveal(e); if (x === "ok") got.add(i); });
+    return res;
+  };
+  mic.start((text) => {
+    if (hearing !== h) return; h.text = text; const res = paint(false); clearTimeout(quietT);
+    if (res.at(-1) === "ok") quietT = setTimeout(() => mic.stop(true), got.size === els.length ? 600 : 3000);
+  }, (reason) => {
+    if (hearing !== h) return; hearing = null; clearTimeout(quietT); if (h.text.trim()) paint(true); paintActs();
+    const n = (c) => els.filter((e) => e.classList.contains(c)).length, bad = n("bad"), near = n("near"), rest = els.length - n("ok") - bad - near;
+    if (!h.text.trim()) return say(WHY[reason] ?? (reason === "stopped" || reason === "viewer_stopped" || reason === "hidden" ? WHY.silence : "تعذّر الاستماع. أعد المحاولة، أو اكشف الكلمات بنفسك."));
+    say(got.size === els.length ? "قرأتها كاملة. راجع التشكيل والتجويد مع التلاوة." : [`سمعت ${got.size} من ${els.length} كلمة صحيحة.`,
+      bad && "الأحمر: كلمة أخرى أو كلمة ناقصة. اضغط عليها لتراها.", near && "البرتقالي: قريبة، فتأكّد منها.", rest && !bad && "لم تكتمل القراءة بعد."].filter(Boolean).join(" "));
+  });
+  if (hearing === h) { paintActs(); say("أسمعك، اقرأ على مهل…"); }
 }
 function paintActs() {
   const it = session.q[session.i], keys = it.keys ?? [it.k], hidden = document.querySelectorAll(".w.hid").length;
   const listen = listenBtn("listen", keys.length > 1 || it.t === "review" || st.settings.repeat < 3 ? "استمع" : `استمع (${st.settings.repeat} مرات)`, keys)
     + (keys.some((k) => ayah(k).x) ? `<p class="dim small">يتضمن التسجيل هنا جزءًا من آية مجاورة.</p>` : "");
-  const show = `<div class="row"><button class="btn" data-do="word">اكشف كلمة</button><button class="btn main" data-do="all">اكشف الكل</button></div>`;
+  const show = `<button class="btn main wide" data-do="recite">اقرأ بصوتك وسأتابعك</button><div class="row"><button class="btn" data-do="word">اكشف كلمة</button><button class="btn" data-do="all">اكشف الكل</button></div>`;
+  if (hearing) { $("#acts").innerHTML = `<button class="btn main wide live" data-do="hush">توقّف</button>`; return; }
   let h;
   if (it.t === "learn" && it.stage < 2) h = listen + (hidden ? show : "") + `<button class="btn ${hidden ? "" : "main"} wide" data-do="next">التالي</button>`;
   else if (hidden) h = show + listen;
@@ -308,7 +345,7 @@ function settings() {
     <h2>النسخة الاحتياطية</h2><p class="dim">${sync === "ok" ? "تقدّمك محفوظ في حسابك على Claude، وتجده على أي جهاز تدخل منه." : "تقدّمك محفوظ في هذا المتصفح فقط. إذا مسحت بياناته أو غيّرت الهاتف فستحتاج إلى هذه النسخة."}</p>
     <div class="row"><button class="btn" data-do="export">احفظ نسخة</button><button class="btn" data-do="import">استرجع نسخة</button></div><input type="file" accept=".json,application/json" hidden id="file">
     <h2>المصادر</h2><p class="dim small">نص القرآن الكريم وخطه: مجمع الملك فهد لطباعة المصحف الشريف، برواية ورش عن نافع، من بيانات <a href="https://github.com/quran-ws/quran-text">Quran.ws</a>. التلاوات: <a href="https://everyayah.com">EveryAyah</a>.</p>
-    <p class="dim small">هذا التطبيق يعينك على الحفظ والمراجعة، ولا يغني عن عرض حفظك على شيخ متقن.</p>`;
+    <p class="dim small">عند القراءة بصوتك تحوّل خدمة التعرّف على الكلام صوتك إلى نص، ولا يحفظ ارتقي الصوت. وهي تقارن الحروف فقط، فلا تكشف أخطاء التشكيل والتجويد، وقد تخطئ في السماع.</p><p class="dim small">هذا التطبيق يعينك على الحفظ والمراجعة، ولا يغني عن عرض حفظك على شيخ متقن.</p>`;
   paintCal();
 }
 
@@ -336,6 +373,7 @@ function choose(id, k) {
 }
 const acts = {
   start: () => start(), more: () => start(1),
+  recite, hush() { say("لحظة…"); mic.stop(true); },
   quit() { stop(); session = null; location.hash = "#today"; },
   listen() { const it = session.q[session.i]; play(it.keys ?? [it.k], it.t === "learn" ? st.settings.repeat : 1); },
   word() { const e = $(".w.hid"); if (e) reveal(e); if (!$(".w.hid")) paintActs(); },
@@ -399,13 +437,14 @@ function route() {
   scrollTo(0, 0);
 }
 let shown = 0;
-document.addEventListener("visibilitychange", () => { if (!document.hidden && !session && shown !== today()) { shown = today(); route(); } });
+document.addEventListener("visibilitychange", () => { if (document.hidden && hearing) mic.stop(true); if (!document.hidden && !session && shown !== today()) { shown = today(); route(); } });
 
 try {
   const r = await fetch("data/warsh.json"); if (!r.ok) throw new Error(r.status);
   Q = await r.json(); counts = Q.surahs.map((s) => s.ayahs.length); total = counts.reduce((a, b) => a + b); ALL = Q.surahs.flatMap((s) => s.ayahs.map((_, i) => C.keyOf(s.n, i + 1)));
   st = load();
   if (HOSTED) { await Promise.all([connect(), fetch("audio/index.json").then((r) => r.json()).then((j) => (shipped = j)).catch(() => {})]); }
+  fetch("data/plain.json").then((r) => r.json()).then((j) => (spoken = j)).catch(() => {}); mic.find().catch(() => {});
   shown = today(); applySize(); addEventListener("hashchange", route); route();
   navigator.storage?.persist?.();
   if (!HOSTED && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
