@@ -31,11 +31,24 @@ test("backlog is capped, most overdue first, shown in mushaf order", () => {
   assert.equal(r.keys[0], "2:21"); assert.equal(r.keys.at(-1), "2:50");
   assert.equal(C.dueReviews(st, 100, 30).keys.length, 0);
 });
-test("new ayahs stay in the chosen surah and skip known ones", () => {
-  const st = C.freshState(); assert.deepEqual(C.nextNew(st, 3, 7), []);
+test("new ayahs stay in the chosen surah or thumn and skip known ones", () => {
+  const surah = (s, n) => Array.from({ length: n }, (_, i) => C.keyOf(s, i + 1));
+  const st = C.freshState(); assert.deepEqual(C.nextNew(st, 3, []), []);
   st.current = { s: 67, a: 5 }; st.cards["67:6"] = C.learned(1);
-  assert.deepEqual(C.nextNew(st, 3, 30), ["67:5", "67:7", "67:8"]);
-  st.current.a = 30; assert.deepEqual(C.nextNew(st, 3, 30), ["67:30"]);
+  assert.deepEqual(C.nextNew(st, 3, surah(67, 31)), ["67:5", "67:7", "67:8"]);
+  st.current.a = 31; assert.deepEqual(C.nextNew(st, 3, surah(67, 31)), ["67:31"]);
+  st.current = { s: 105, a: 4, t: 479 }; // crosses into the next surahs
+  assert.deepEqual(C.nextNew(st, 3, ["105:3", "105:4", "105:5", "106:1"]), ["105:4", "105:5", "106:1"]);
+  assert.deepEqual(C.validate(st, counts, []).current, st.current);
+});
+test("data: 480 thumns cover every ayah in order", () => {
+  const all = Q.surahs.flatMap((s) => s.ayahs.map((_, i) => C.keyOf(s.n, i + 1)));
+  assert.equal(Q.thumns.length, 480); let end = 0;
+  for (const t of Q.thumns) {
+    const i = all.indexOf(C.keyOf(t.s, t.a)); assert.equal(i, t.m ? end - 1 : end); end = i + t.n; assert.ok(t.n && t.o);
+  }
+  assert.equal(end, all.length); assert.equal(Q.thumns.filter((t) => t.m).length, 12);
+  assert.deepEqual([Q.thumns[456].s, Q.thumns[456].a], [72, 1]); assert.deepEqual([Q.thumns[472].s, Q.thumns[472].a], [87, 1]);
 });
 test("marking known spreads reviews and keeps existing progress", () => {
   const st = C.freshState(); st.cards["2:1"] = { step: 5, due: 900 };

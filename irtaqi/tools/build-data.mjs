@@ -37,4 +37,14 @@ const surahs = d.surahs.map((s) => {
   const lead = run(start, d.ayah_starts[s.first_ayah]);
   return { n: s.number, name: s.name_ar, bsm: s.has_basmalah, ...(lead.length && { lead }), ayahs };
 });
-writeFileSync(out, JSON.stringify({ source: "quran-ws/quran-text, KFGQPC UthmanicWarsh v3.0", surahs }));
+// 480 thumns, 8 to a hizb: first ayah (s:a), number of ayahs, opening words. m: starts inside its first ayah,
+// which then belongs to the previous thumn too.
+const starts = d.ayah_starts, at = (p) => { let k = starts.findLastIndex((x) => x <= p); return k; };
+const thumns = d.thumn_starts.map((p, i) => {
+  if (d.surah_starts.includes(p) && !starts.includes(p)) p = starts.find((x) => x > p); // unnumbered basmalah
+  const next = d.thumn_starts[i + 1] ?? d.words.length, k = at(p), last = at(next - 1);
+  const s = d.surahs.findLast((x) => x.first_ayah <= k);
+  const mid = starts[k] !== p;
+  return { s: s.number, a: k - s.first_ayah + 1, n: last - k + 1, o: d.words.slice(p, Math.min(p + 4, starts[k + 1] ?? d.words.length)).join(" "), ...(mid && { m: 1 }) };
+});
+writeFileSync(out, JSON.stringify({ source: "quran-ws/quran-text, KFGQPC UthmanicWarsh v3.0", surahs, thumns }));

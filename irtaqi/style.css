@@ -41,6 +41,9 @@ nav a[aria-current]{color:var(--main);font-weight:600;border-color:var(--main)}
 .list a{display:grid;grid-template-columns:34px 1fr auto;gap:10px;align-items:center;padding:12px 2px;border-bottom:1px solid var(--line);text-decoration:none;color:inherit}
 .list .num{color:var(--dim);font-variant-numeric:tabular-nums}
 .bar{height:5px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:4px}.bar b{display:block;height:100%;background:var(--main)}
+.switch{display:flex;gap:4px;padding:4px;margin:12px 0;background:var(--soft);border-radius:12px}.switch a{flex:1;text-align:center;padding:9px;border-radius:9px;text-decoration:none;color:var(--ink)}.switch a[aria-current]{background:var(--card);font-weight:600;color:var(--main)}
+.open{font-family:Warsh,serif;font-size:1.3rem;line-height:1.9}.now{color:var(--main)}.list a.thumn{grid-template-columns:1fr auto}.thumn .small{text-align:end}
+.sname{text-align:center;margin:18px 0 0}.panel>.sname:first-child{margin-top:0}
 .back{display:inline-block;padding:8px 0;margin-bottom:6px}
 .quran{font-family:Warsh,serif;font-size:var(--size);line-height:2.25;text-align:center;margin:0;overflow-wrap:break-word}
 .reader{text-align:justify;text-align-last:center}

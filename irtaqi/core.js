@@ -30,12 +30,11 @@ export function dueReviews(state, today, done = 0) {
   return { keys: picked.sort(mushafOrder), waiting: all.length - picked.length };
 }
 
-/** The next ayahs to learn: only inside the surah the user picked, from the ayah they picked. */
-export function nextNew(state, count, ayahCount) {
+/** The next ayahs to learn: only inside the surah or thumn the user picked (keys), from the ayah they picked. */
+export function nextNew(state, count, keys) {
   if (!state.current) return [];
-  const { s, a } = state.current, out = [];
-  for (let i = a; i <= ayahCount && out.length < count; i++) if (!state.cards[keyOf(s, i)]) out.push(keyOf(s, i));
-  return out;
+  const from = keyOf(state.current.s, state.current.a);
+  return keys.filter((k) => mushafOrder(k, from) >= 0 && !state.cards[k]).slice(0, count);
 }
 
 /** Ayahs already memorised elsewhere: join the review, spread over the coming days. */
@@ -94,7 +93,7 @@ export function validate(raw, counts, reciters) {
     if (/^\d+$/.test(d) && l && int(l.n, 0, 1e5) && int(l.r, 0, 1e5)) st.log[d] = { n: l.n, r: l.r };
   if (int(raw.at, 0, 1e15)) st.at = raw.at;
   const c = raw.current, o = raw.settings ?? {}, t = st.settings;
-  if (c && int(c.s, 1, 114) && int(c.a, 1, counts[c.s - 1])) st.current = { s: c.s, a: c.a };
+  if (c && int(c.s, 1, 114) && int(c.a, 1, counts[c.s - 1])) st.current = { s: c.s, a: c.a, ...(int(c.t, 1, 480) && { t: c.t }) };
   if (int(o.daily, 1, 20)) t.daily = o.daily;
   if (int(o.repeat, 1, 10)) t.repeat = o.repeat;
   if (int(o.size, 22, 44)) t.size = o.size;

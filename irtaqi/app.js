@@ -91,9 +91,8 @@ function fetchSurah(s) {
 const warm = (s) => { if (local(s)) fetchSurah(s).catch(() => {}); };
 /** A listen button, or links that open the recitation in a new page where the frame blocks remote audio. */
 function listenBtn(act, label, keys) {
-  const s = C.parseKey(keys[0])[0];
-  if (!HOSTED || local(s)) return `<button class="btn wide" data-do="${act}" data-play="${label}"></button>`;
-  return `<div class="row">${keys.map((k) => ayah(k).f.map((f) => `<a class="btn" target="_blank" rel="noopener" href="${remoteUrl(s, f)}">${keys.length > 1 ? `استمع إلى الآية ${C.parseKey(k)[1]}` : "استمع في صفحة جديدة"}</a>`).join("")).join("")}</div>`;
+  if (!HOSTED || keys.every((k) => local(C.parseKey(k)[0]))) return `<button class="btn wide" data-do="${act}" data-play="${label}"></button>`;
+  return `<div class="row">${keys.map((k) => ayah(k).f.map((f) => `<a class="btn" target="_blank" rel="noopener" href="${remoteUrl(C.parseKey(k)[0], f)}">${keys.length > 1 ? `استمع إلى الآية ${C.parseKey(k)[1]}` : "استمع في صفحة جديدة"}</a>`).join("")).join("")}</div>`;
 }
 const audio = new Audio(); let playing = null;
 function stop() { playing = null; audio.pause(); paintPlay(); }
@@ -133,13 +132,26 @@ const basmala = () => surah(1).lead.join(" ");
 const masked = (keys, hide) => { let i = 0; return keys.map((k) => ayah(k).w.map((w) => hide(i++) ? `<span class="w hid" role="button" aria-label="كلمة مخفية">${w}</span>` : `<span class="w">${w}</span>`).join(" ") + " " + end(C.parseKey(k)[1])).join(" "); };
 function reveal(el) { el.classList.remove("hid"); el.removeAttribute("role"); el.removeAttribute("aria-label"); }
 
+/* ---------- what can be memorised as a unit: a surah or a thumn ---------- */
+let ALL; // every ayah key in mushaf order
+const ORD = ["الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس", "السابع", "الثامن"];
+const thumnName = (t) => `الثمن ${ORD[(t - 1) % 8]} من الحزب ${Math.ceil(t / 8)}`;
+function scope(id) {
+  const n = +id.slice(1);
+  if (id[0] === "s") return { id, name: `سورة ${surah(n).name}`, keys: surah(n).ayahs.map((_, i) => C.keyOf(n, i + 1)), up: "surahs", upName: "كل السور" };
+  const t = Q.thumns[n - 1], i = ALL.indexOf(C.keyOf(t.s, t.a));
+  return { id, t: n, mid: t.m, name: thumnName(n), keys: ALL.slice(i, i + t.n), up: `hizb-${Math.ceil(n / 8)}`, upName: `الحزب ${Math.ceil(n / 8)}` };
+}
+const scopeOf = (c) => scope(c.t ? "t" + c.t : "s" + c.s);
+const knownIn = (keys) => keys.filter((k) => st.cards[k]).length;
+const bar = (k, n) => k ? `<div class="bar"><b style="width:${(k / n) * 100}%"></b></div>` : "";
+const NOW = ` <span class="small now">تحفظه الآن</span>`;
+
 /* ---------- today ---------- */
 const doneToday = () => st.log[today()] ?? { n: 0, r: 0 };
 function plan() {
-  const d = doneToday(), rev = C.dueReviews(st, today(), d.r);
-  const fresh = st.current ? C.nextNew(st, Math.max(0, st.settings.daily - d.n), counts[st.current.s - 1]) : [];
-  const surahLeft = st.current ? C.nextNew(st, 1, counts[st.current.s - 1]).length : 0;
-  return { rev, fresh, surahLeft, d };
+  const d = doneToday(), rev = C.dueReviews(st, today(), d.r), keys = st.current ? scopeOf(st.current).keys : [];
+  return { rev, d, fresh: C.nextNew(st, Math.max(0, st.settings.daily - d.n), keys), left: C.nextNew(st, 1, keys).length };
 }
 function stairs() {
   const all = Array(31).fill(0), got = Array(31).fill(0);
@@ -150,19 +162,19 @@ function stairs() {
     <p class="dim small">كل درجة جزء من القرآن، من الأول إلى الثلاثين.</p>`;
 }
 function home() {
-  const { rev, fresh, surahLeft, d } = plan(), n = Object.keys(st.cards).length, s = C.streak(st.log, today());
+  const { rev, fresh, left, d } = plan(), cur = st.current && scopeOf(st.current), n = Object.keys(st.cards).length, s = C.streak(st.log, today());
   const work = rev.keys.length + fresh.length;
   let body;
-  if (!n && !st.current) body = `<div class="panel"><h2>ابدأ من حيث تريد</h2><p>اختر أي سورة وأي آية. لا يلزمك ترتيب معيّن، ويمكنك تغيير اختيارك متى شئت.</p><a href="#surahs" class="btn main wide" style="text-align:center;text-decoration:none">اختر سورة</a></div>`;
+  if (!n && !st.current) body = `<div class="panel"><h2>ابدأ من حيث تريد</h2><p>اختر أي ثمن أو سورة أو آية. لا يلزمك ترتيب معيّن، ويمكنك تغيير اختيارك متى شئت.</p><div class="row"><a href="#ahzab" class="btn main">اختر حزبًا وثمنًا</a><a href="#surahs" class="btn">اختر سورة</a></div></div>`;
   else {
-    const newLine = !st.current ? "اختر سورة" : fresh.length ? ayat(fresh.length) : surahLeft ? "تمّ" : "اكتملت السورة";
+    const newLine = !cur ? "لم تختر بعد" : fresh.length ? ayat(fresh.length) : left ? "تمّ" : "اكتمل";
     body = `<div class="panel"><h2>وِرد اليوم</h2>${st.settings.time ? `<p class="dim">موعدك اليوم ${st.settings.time}، لمدة ${mins(st.settings.minutes)}.</p>` : `<p><a href="#options">حدّد ساعة الحفظ والتذكير اليومي</a></p>`}<ul class="plan">
       <li><span>مراجعة</span><span>${rev.keys.length ? ayat(rev.keys.length) : d.r ? "تمّت" : "لا شيء اليوم"}</span></li>
-      <li><span>حفظ جديد${st.current ? `، سورة ${surah(st.current.s).name}` : ""}</span><span>${newLine}</span></li></ul>
+      <li><span>حفظ جديد${cur ? `<br><a class="small" href="#${cur.t ? "thumn-" + cur.t : "surah-" + st.current.s}">${cur.name}</a>` : ""}</span><span>${newLine}</span></li></ul>
       ${rev.waiting ? `<p class="dim small">بقيت ${ayat(rev.waiting)} للمراجعة، ستوزَّع على الأيام القادمة.</p>` : ""}
       ${work ? `<button class="btn main wide" data-do="start">ابدأ الوِرد</button>` : `<p>${d.n + d.r ? "أتممت وِرد اليوم، بارك الله فيك." : "لا يوجد وِرد الآن."}</p>`}
-      ${!work && surahLeft ? `<button class="btn wide" data-do="more">احفظ آية إضافية</button>` : ""}
-      ${!surahLeft ? `<a href="#surahs">اختر السورة التالية</a>` : ""}</div>`;
+      ${!work && left ? `<button class="btn wide" data-do="more">احفظ آية إضافية</button>` : ""}
+      ${!left ? `<div class="row" style="margin-top:10px">${cur?.t && cur.t < 480 ? `<button class="btn" data-do="nextThumn">انتقل إلى ${thumnName(cur.t + 1)}</button>` : ""}<a class="btn" href="#${cur?.t || !cur ? "ahzab" : "surahs"}">اختر ما تحفظه</a></div>` : ""}</div>`;
   }
   app.innerHTML = `<h1>ارتقي</h1><p class="dim">برواية ورش عن نافع</p>${stairs()}
     <div class="facts"><div><strong>${n}</strong><span class="dim small">آية محفوظة من ${total}</span></div><div><strong>${s}</strong><span class="dim small">أيام متواصلة</span></div></div>${body}`;
@@ -179,7 +191,7 @@ function paintTime() {
   if (n.textContent !== t) { n.textContent = t; n.hidden = !t; }
 }
 function start(extra = 0) {
-  const p = plan(), fresh = extra ? C.nextNew(st, extra, counts[st.current.s - 1]) : p.fresh;
+  const p = plan(), fresh = extra ? C.nextNew(st, extra, scopeOf(st.current).keys) : p.fresh;
   const q = [...p.rev.keys.map((k) => ({ t: "review", k })), ...fresh.map((k) => ({ t: "learn", k, stage: 0 }))];
   if (fresh.length > 1) q.push({ t: "link", keys: fresh });
   if (q.length) { session = { q, i: 0, r: 0, n: 0, sec: 0 }; location.hash = "#session"; }
@@ -203,12 +215,12 @@ function sessionView() {
   const hint = it.t === "review" ? "اقرأ الآية من حفظك، ثم اكشفها وصحّح لنفسك." : it.t === "link" ? "اقرأ الآيات متتابعة من حفظك، ثم اكشفها." : STAGES[it.stage];
   app.innerHTML = `<div class="top"><span class="dim small">${session.i + 1} من ${session.q.length}</span><span id="clock" class="clock" aria-label="الوقت"></span><button class="btn" data-do="quit">خروج</button></div>
     <p id="limit" class="limit" role="status" hidden></p>
-    <h1>${title}</h1><p class="dim">${it.keys ? `سورة ${surah(s).name}، من الآية ${a} إلى ${C.parseKey(keys.at(-1))[1]}` : place(it.k)}</p>
+    <h1>${title}</h1><p class="dim">${it.keys ? C.parseKey(keys.at(-1))[0] === s ? `سورة ${surah(s).name}، من الآية ${a} إلى ${C.parseKey(keys.at(-1))[1]}` : `من ${place(keys[0])} إلى ${place(keys.at(-1))}` : place(it.k)}</p>
     ${it.t === "learn" ? `<div class="steps" aria-hidden="true">${STAGES.map((_, i) => `<i class="${i <= it.stage ? "on" : ""}"></i>`).join("")}</div>` : ""}
     <p>${hint}</p>
     <div class="panel">${cue}<p class="quran" id="text">${masked(keys, hide)}</p></div>
     <div class="stack" id="acts"></div>`;
-  paintActs(); paintTime(); warm(s);
+  paintActs(); paintTime(); keys.forEach((k) => warm(C.parseKey(k)[0]));
 }
 function paintActs() {
   const it = session.q[session.i], keys = it.keys ?? [it.k], hidden = document.querySelectorAll(".w.hid").length;
@@ -229,32 +241,50 @@ function paintActs() {
 /* ---------- surahs ---------- */
 const bare = (t) => t.normalize("NFD").replace(/\p{M}/gu, "").replace(/ـ/g, "").replace(/ٱ/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
 function surahs() {
-  app.innerHTML = `<h1>السور</h1><p class="dim">اختر سورة لتحفظ منها أو لتسجّل ما تحفظه.</p>
+  app.innerHTML = `<h1>السور</h1>${switcher("surahs")}<p class="dim">اختر سورة لتحفظ منها أو لتسجّل ما تحفظه.</p>
     <input class="search" type="search" placeholder="ابحث باسم السورة أو رقمها" aria-label="ابحث عن سورة"><ul class="list"></ul>`;
   const draw = (q) => {
     const t = bare(q.trim());
     const l = Q.surahs.filter((s) => !t || bare(s.name).includes(t) || String(s.n) === t);
     $(".list").innerHTML = l.map((s) => {
       const k = s.ayahs.filter((_, i) => st.cards[C.keyOf(s.n, i + 1)]).length;
-      return `<li><a href="#surah-${s.n}"><span class="num">${s.n}</span><span>${s.name}${st.current?.s === s.n ? ` <span class="small" style="color:var(--main)">تحفظها الآن</span>` : ""}${k ? `<div class="bar"><b style="width:${(k / s.ayahs.length) * 100}%"></b></div>` : ""}</span><span class="dim small">${k ? `${k} من ${s.ayahs.length}` : ayat(s.ayahs.length)}</span></a></li>`;
+      return `<li><a href="#surah-${s.n}"><span class="num">${s.n}</span><span>${s.name}${!st.current?.t && st.current?.s === s.n ? NOW.replace("تحفظه", "تحفظها") : ""}${k ? `<div class="bar"><b style="width:${(k / s.ayahs.length) * 100}%"></b></div>` : ""}</span><span class="dim small">${k ? `${k} من ${s.ayahs.length}` : ayat(s.ayahs.length)}</span></a></li>`;
     }).join("") || `<li class="dim">لا توجد سورة بهذا الاسم.</li>`;
   };
   draw(""); $(".search").oninput = (e) => draw(e.target.value);
 }
-function reader(n) {
-  warm(n); const s = surah(n), known = s.ayahs.filter((_, i) => st.cards[C.keyOf(n, i + 1)]).length; selected = null;
-  app.innerHTML = `<a class="back" href="#surahs">كل السور</a><h1>سورة ${s.name}</h1><p class="dim">${known} من ${ayat(s.ayahs.length)} محفوظة. اضغط على أي آية لتستمع إليها أو لتبدأ الحفظ منها.</p>
-    <div class="row"><button class="btn main" data-do="pick" data-s="${n}" data-a="1">احفظ هذه السورة</button><button class="btn" data-do="known" data-s="${n}">أحفظها من قبل</button></div>
-    <div class="panel" style="margin-top:16px">${s.bsm ? `<p class="bsm">${basmala()}</p>` : ""}<div class="quran reader">${s.ayahs.map((_, i) => `<span class="ay ${st.cards[C.keyOf(n, i + 1)] ? "known" : ""}" tabindex="0" role="button" data-k="${n}:${i + 1}">${plain(C.keyOf(n, i + 1))}</span>`).join(" ")}</div></div>
-    ${known ? `<button class="btn danger wide" data-do="forget" data-s="${n}">احذف تقدّمي في هذه السورة</button>` : ""}`;
+const switcher = (on) => `<div class="switch">${[["ahzab", "الأحزاب"], ["surahs", "السور"]].map(([h, x]) => `<a href="#${h}" ${h === on ? 'aria-current="page"' : ""}>${x}</a>`).join("")}</div>`;
+function ahzab() {
+  app.innerHTML = `<h1>الأحزاب</h1>${switcher("ahzab")}<p class="dim">اختر الحزب، ثم اختر الثمن الذي تريده منه.</p><ul class="list">${Array.from({ length: 60 }, (_, i) => {
+    const h = i + 1, first = Q.thumns[i * 8], keys = [...new Set(ORD.flatMap((_, j) => scope("t" + (i * 8 + j + 1)).keys))], k = knownIn(keys);
+    return `<li><a href="#hizb-${h}"><span class="num">${h}</span><span><span class="open">${first.o}</span>${st.current?.t && Math.ceil(st.current.t / 8) === h ? NOW : ""}${bar(k, keys.length)}</span><span class="dim small">${k ? `${k} من ${keys.length}` : surah(first.s).name}</span></a></li>`; }).join("")}</ul>`;
+}
+function hizb(h) {
+  app.innerHTML = `<a class="back" href="#ahzab">كل الأحزاب</a><h1>الحزب ${h}</h1><p class="dim">اختر الثمن.</p><ul class="list">${ORD.map((o, j) => {
+    const t = (h - 1) * 8 + j + 1, x = Q.thumns[t - 1], { keys } = scope("t" + t), k = knownIn(keys);
+    return `<li><a class="thumn" href="#thumn-${t}"><span><strong>الثمن ${o}</strong>${st.current?.t === t ? NOW : ""}<br><span class="open">${x.o}</span>${bar(k, keys.length)}</span><span class="dim small">${surah(x.s).name}، ${x.a}<br>${k ? `${k} من ${keys.length}` : ayat(keys.length)}</span></a></li>`; }).join("")}</ul>
+    <div class="row" style="margin-top:16px">${h > 1 ? `<a class="btn" href="#hizb-${h - 1}">الحزب ${h - 1}</a>` : ""}${h < 60 ? `<a class="btn" href="#hizb-${h + 1}">الحزب ${h + 1}</a>` : ""}</div>`;
+}
+let here = null; // the surah or thumn on screen
+function reader(id) {
+  here = scope(id); selected = null; const { keys, name, t, mid } = here, known = knownIn(keys), [it, all] = t ? ["هذا الثمن", "أحفظه من قبل"] : ["هذه السورة", "أحفظها من قبل"];
+  new Set(keys.map((k) => C.parseKey(k)[0])).forEach(warm);
+  const text = keys.map((k, i) => { const [s, a] = C.parseKey(k);
+    return (a === 1 || (t && !i) ? `${i ? "</div>" : ""}${t ? `<h2 class="sname">سورة ${surah(s).name}</h2>` : ""}${a === 1 && surah(s).bsm ? `<p class="bsm">${basmala()}</p>` : ""}<div class="quran reader">` : "")
+      + `<span class="ay ${st.cards[k] ? "known" : ""}" tabindex="0" role="button" data-k="${k}">${plain(k)}</span> `; }).join("") + "</div>";
+  app.innerHTML = `<a class="back" href="#${here.up}">${here.upName}</a><h1>${name}</h1><p class="dim">${known} من ${ayat(keys.length)} محفوظة. اضغط على أي آية لتستمع إليها أو لتبدأ الحفظ منها.</p>
+    ${mid ? `<p class="dim small">يبدأ هذا الثمن من وسط الآية ${C.parseKey(keys[0])[1]}، عند «<span class="open">${Q.thumns[t - 1].o}</span>»، وتظهر الآية هنا كاملة.</p>` : ""}
+    <div class="row"><button class="btn main" data-do="pick" data-id="${id}" data-k="${keys[0]}">احفظ ${it}</button><button class="btn" data-do="known">${all}</button></div>
+    <div class="panel" style="margin-top:16px">${text}</div>
+    ${known ? `<button class="btn danger wide" data-do="forget">احذف تقدّمي في ${it}</button>` : ""}`;
 }
 function sheet(k) {
   closeSheet(); selected = k; const [s, a] = C.parseKey(k), c = st.cards[k];
-  document.querySelector(`[data-k="${k}"]`)?.classList.add("sel");
+  document.querySelector(`.ay[data-k="${k}"]`)?.classList.add("sel");
   const due = c && c.due - today();
   const e = document.createElement("div"); e.className = "sheet"; e.innerHTML = `<div class="stack"><div class="top"><strong>${place(k)}</strong><button class="btn" data-do="close">إغلاق</button></div>
     <p class="dim small">${c ? `محفوظة. المراجعة القادمة ${due <= 0 ? "اليوم" : due === 1 ? "غدًا" : due === 2 ? "بعد يومين" : `بعد ${days(due)}`}.` : "لم تُحفظ بعد."}${ayah(k).x ? " يتضمن تسجيلها جزءًا من آية مجاورة." : ""}</p>
-    <div class="row"><button class="btn main" data-do="pick" data-s="${s}" data-a="${a}">احفظ من هنا</button></div>${listenBtn("hear", "استمع", [k])}
+    <div class="row"><button class="btn main" data-do="pick" data-id="${here.id}" data-k="${k}">احفظ من هنا</button></div>${listenBtn("hear", "استمع", [k])}
     <button class="btn wide" data-do="toggle">${c ? "أزِلها من محفوظاتي" : "أحفظها من قبل"}</button></div>`;
   document.body.append(e); paintPlay();
 }
@@ -300,6 +330,10 @@ async function download(name, text, type) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1e4);
 }
+function choose(id, k) {
+  const [s, a] = C.parseKey(k), c = scope(id); st.current = { s, a, ...(c.t && { t: c.t }) }; save(); closeSheet(); location.hash = "#today";
+  const next = C.nextNew(st, 1, c.keys)[0]; toast(next ? `ستبدأ من ${place(next)}` : "كل الآيات من هذا الموضع محفوظة عندك.");
+}
 const acts = {
   start: () => start(), more: () => start(1),
   quit() { stop(); session = null; location.hash = "#today"; },
@@ -317,17 +351,17 @@ const acts = {
     if (g === 0) session.q.splice(Math.min(session.i + 4, session.q.length), 0, { t: "review", k: it.k, again: true });
     advance();
   },
-  pick(b) { st.current = { s: +b.dataset.s, a: +b.dataset.a }; save(); closeSheet(); location.hash = "#today"; toast(C.nextNew(st, 1, counts[st.current.s - 1]).length ? `ستبدأ من ${place(C.keyOf(st.current.s, st.current.a))}` : "كل الآيات من هذا الموضع محفوظة عندك."); },
-  async known(b) {
-    const n = +b.dataset.s;
-    if (!(await ask(`هل تحفظ سورة ${surah(n).name} كاملة؟ ستدخل آياتها في المراجعة على مدى الأيام القادمة.`, "نعم، أحفظها"))) return;
-    C.markKnown(st, surah(n).ayahs.map((_, i) => C.keyOf(n, i + 1)), today()); save(); reader(n);
+  pick(b) { choose(b.dataset.id, b.dataset.k); },
+  nextThumn() { const t = st.current.t + 1; choose("t" + t, scope("t" + t).keys[0]); home(); scrollTo(0, 0); },
+  async known() {
+    const h = here; if (!(await ask(`هل تحفظ ${h.name} ${h.t ? "كاملًا؟ ستدخل آياته" : "كاملة؟ ستدخل آياتها"} في المراجعة على مدى الأيام القادمة.`, "نعم، أحفظ"))) return;
+    C.markKnown(st, h.keys, today()); save(); reader(h.id);
   },
-  async forget(b) {
-    const n = +b.dataset.s; if (!(await ask(`هل تحذف تقدّمك في سورة ${surah(n).name}؟ لا يمكن التراجع.`, "احذف"))) return;
-    surah(n).ayahs.forEach((_, i) => delete st.cards[C.keyOf(n, i + 1)]); save(); reader(n);
+  async forget() {
+    const h = here; if (!(await ask(`هل تحذف تقدّمك في ${h.name}؟ لا يمكن التراجع.`, "احذف"))) return;
+    h.keys.forEach((k) => delete st.cards[k]); save(); reader(h.id);
   },
-  toggle() { const k = selected, y = scrollY; if (st.cards[k]) delete st.cards[k]; else C.markKnown(st, [k], today()); save(); reader(C.parseKey(k)[0]); scrollTo(0, y); sheet(k); },
+  toggle() { const k = selected, y = scrollY; if (st.cards[k]) delete st.cards[k]; else C.markKnown(st, [k], today()); save(); reader(here.id); scrollTo(0, y); sheet(k); },
   hear() { play([selected], 1); },
   close() { stop(); closeSheet(); },
   ics() { if (needTime()) download("irtaqi.ics", C.reminderIcs(st.settings.time, st.settings.minutes, REMIND), "text/calendar"); },
@@ -357,11 +391,11 @@ document.addEventListener("change", async (e) => {
 const applySize = () => document.documentElement.style.setProperty("--size", st.settings.size + "px");
 
 function route() {
-  stop(); closeSheet(); const h = location.hash.slice(1) || "today", m = h.match(/^surah-(\d+)$/);
+  stop(); closeSheet(); const h = location.hash.slice(1) || "today", m = h.match(/^(surah|thumn|hizb)-(\d+)$/), n = m && +m[2], max = { surah: 114, thumn: 480, hizb: 60 }[m?.[1]];
   if (h !== "session") session = null;
-  if (m && surah(+m[1])) reader(+m[1]); else if (h === "surahs") surahs(); else if (h === "options") settings(); else if (h === "session") sessionView(); else home();
+  if (m && n >= 1 && n <= max) m[1] === "hizb" ? hizb(n) : reader(m[1][0] + n); else if (h === "ahzab") ahzab(); else if (h === "surahs") surahs(); else if (h === "options") settings(); else if (h === "session") sessionView(); else home();
   $("#tabs").hidden = h === "session";
-  const tab = m ? "surahs" : h; document.querySelectorAll("nav a").forEach((a) => a.getAttribute("href") === "#" + tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  const tab = m || h === "ahzab" ? "surahs" : h; document.querySelectorAll("nav a").forEach((a) => a.getAttribute("href") === "#" + tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   scrollTo(0, 0);
 }
 let shown = 0;
@@ -369,7 +403,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && !s
 
 try {
   const r = await fetch("data/warsh.json"); if (!r.ok) throw new Error(r.status);
-  Q = await r.json(); counts = Q.surahs.map((s) => s.ayahs.length); total = counts.reduce((a, b) => a + b);
+  Q = await r.json(); counts = Q.surahs.map((s) => s.ayahs.length); total = counts.reduce((a, b) => a + b); ALL = Q.surahs.flatMap((s) => s.ayahs.map((_, i) => C.keyOf(s.n, i + 1)));
   st = load();
   if (HOSTED) { await Promise.all([connect(), fetch("audio/index.json").then((r) => r.json()).then((j) => (shipped = j)).catch(() => {})]); }
   shown = today(); applySize(); addEventListener("hashchange", route); route();

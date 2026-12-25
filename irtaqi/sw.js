@@ -1,5 +1,5 @@
 // Works offline after the first visit. Bump VERSION whenever a file changes.
-const VERSION = "irtaqi-2";
+const VERSION = "irtaqi-3";
 const FILES = ["./", "index.html", "style.css", "app.js", "core.js", "manifest.webmanifest", "data/warsh.json",
   "fonts/UthmanicWarsh-v-3.0.ttf", "fonts/readex-pro-arabic-wght-normal.woff2", "fonts/readex-pro-latin-wght-normal.woff2", "icons/icon.svg", "icons/icon-192.png"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting())));
